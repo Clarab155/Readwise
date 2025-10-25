@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Notion ↔ Readwise Quote Widget (Netlify)</title>
+<meta name="referrer" content="no-referrer"/>
+<style>
+  :root { --accent:#8b5cf6; --radius:16px; --font:Inter,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,Apple Color Emoji,Segoe UI Emoji; }
+  * { box-sizing:border-box }
+  html,body { height:100% }
+  body { margin:0; font-family:var(--font); line-height:1.55; color:var(--fg); background:var(--bg) }
+  :root { color-scheme: light dark }
+  body.light { --bg:#fff; --panel:#fff; --fg:#0b0f14; --muted:#5b6673; --border:#e6e8eb }
+  body.dark { --bg:#0b0f14; --panel:#0f141a; --fg:#e6edf3; --muted:#98a6b3; --border:#202833 }
+  .wrap { min-height:100%; padding:16px; display:grid; place-items:center }
+  .card { width:100%; max-width:900px; background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:22px 26px; box-shadow:0 1px 2px rgba(0,0,0,.05) }
+  h1 { margin:0 0 10px; font-size:14px; font-weight:600; letter-spacing:.02em; color:var(--muted); text-transform:uppercase }
+  blockquote { margin:0; font-size:clamp(16px,2.2vw,24px); text-align:center }
+  blockquote p { margin:0 0 10px }
+  .qmark { color:var(--accent); font-weight:700 }
+  .meta { margin-top:12px; font-size:14px; color:var(--muted); display:flex; gap:10px; flex-wrap:wrap; justify-content:center }
+  a { color:var(--accent); text-decoration:none } a:hover { text-decoration:underline }
+  .controls { display:flex; gap:8px; justify-content:center; margin-top:12px; flex-wrap:wrap }
+  button { border:1px solid var(--border); background:transparent; color:var(--fg); padding:6px 10px; border-radius:10px; cursor:pointer; font-size:13px }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between; margin-bottom:10px }
+  .settings { border:1px dashed var(--border); border-radius:12px; padding:12px; margin-top:10px; background: color-mix(in oklab, var(--panel), var(--fg) 2%) }
+  .row { display:flex; gap:10px; flex-wrap:wrap }
+  .field { display:flex; flex-direction:column; gap:6px; min-width:200px; flex:1 }
+  label { font-size:12px; color:var(--muted) }
+  input,select { width:100%; padding:8px 10px; border:1px solid var(--border); background:transparent; color:var(--fg); border-radius:10px }
+  .pill { border:1px solid var(--border); padding:4px 8px; border-radius:999px; font-size:12px; color:var(--muted) }
+  .foot { margin-top:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="bar">
+      <h1>Readwise Quotes</h1>
+      <div style="display:flex; gap:8px; align-items:center"><span id="status" class="pill">Idle</span></div>
+    </div>
+    <blockquote id="quote">
+      <p class="text">Click Load. Configure options below. Token is stored on the server (Netlify Functions).</p>
+      <div class="meta" id="meta"></div>
+    </blockquote>
+    <div class="controls">
+      <button id="prev">‹ Prev</button>
+      <button id="next">Next ›</button>
+      <button id="shuffle">Shuffle</button>
+      <button id="reload">Load</button>
+    </div>
+    <div id="settings" class="settings">
+      <div class="row">
+        <div class="field"><label for="tag">Filter by Tag (optional, exact match)</label><input id="tag" placeholder="e.g. philosophy"/></div>
+        <div class="field"><label for="limit">Max quotes to load</label><input id="limit" type="number" min="1" max="500" value="100"/></div>
+        <div class="field"><label for="interval">Rotation interval (ms)</label><input id="interval" type="number" min="2000" step="500" value="10000"/></div>
+        <div class="field"><label for="theme">Theme</label><select id="theme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
+      </div>
+      <div class="foot">
+        <small>Your Readwise token is configured in Netlify ENV, not exposed to the browser.</small>
+        <div style="display:flex; gap:8px"><button id="save">Save</button></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  const LS_KEY="nrqw_settings_public_v1";
+  const els={status:document.getElementById("status"),quoteText:document.querySelector(".text"),meta:document.getElementById("meta"),btnPrev:document.getElementById("prev"),btnNext:document.getElementById("next"),btnShuffle:document.getElementById("shuffle"),btnReload:document.getElementById("reload"),tag:document.getElementById("tag"),limit:document.getElementById("limit"),interval:document.getElementById("interval"),theme:document.getElementById("theme")};
+  function setStatus(s){els.status.textContent=s}
+  function saveSettings(s){localStorage.setItem(LS_KEY,JSON.stringify(s))}
+  function loadSettings(){try{return JSON.parse(localStorage.getItem(LS_KEY)||"null")}catch{return null}}
+  function applyTheme(pref){document.body.classList.remove("light","dark");if(pref==="light")document.body.classList.add("light");else if(pref==="dark")document.body.classList.add("dark");else{const d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.body.classList.add(d?"dark":"light")}}
+  function hydrate(){const s=loadSettings();if(s){els.tag.value=s.tag||"";els.limit.value=s.limit??100;els.interval.value=s.interval??10000;els.theme.value=s.theme||"auto";applyTheme(s.theme||"auto")}else{applyTheme("auto")}}
+  function clamp(n,lo,hi){return Math.max(lo,Math.min(hi,n))}
+  let items=[],idx=0,timer=null;
+  function esc(s=""){return s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+  function render(){if(!items.length)return;const q=items[idx];els.quoteText.innerHTML='<span class="qmark">“</span>'+esc(q.text||"")+'<span class="qmark">”</span>';const bits=[];if(q.author)bits.push(esc(q.author));if(q.title)bits.push("<em>"+esc(q.title)+"</em>");if(q.source_url)bits.push('<a target="_blank" rel="noopener" href="'+q.source_url+'">Source</a>');if(q.readwise_url)bits.push('<a target="_blank" rel="noopener" href="'+q.readwise_url+'">Readwise</a>');els.meta.innerHTML=bits.join(" · ")}
+  function start(ms){clearInterval(timer);if(items.length>1)timer=setInterval(()=>{idx=(idx+1)%items.length;render()},Math.max(2000,ms))}
+  async function loadAndRender(){const s=loadSettings()||{};setStatus("Loading…");try{const p=new URLSearchParams();if(s.tag)p.set("tag",s.tag);if(s.limit)p.set("limit",String(clamp(+s.limit||100,1,500)));const res=await fetch("/.netlify/functions/quotes?"+p.toString(),{cache:"no-store"});if(!res.ok)throw new Error("Server error "+res.status);const data=await res.json();items=(data.items||[]);if(!items.length){els.quoteText.textContent="No quotes found. Check tag filter or token on server.";els.meta.innerHTML="";setStatus("0 results");return}for(let i=items.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[items[i],items[j]]=[items[j],items[i]]}idx=0;render();start(s.interval||10000);setStatus(items.length+" quotes")}catch(err){console.error(err);setStatus("Error");els.quoteText.textContent="Error: "+(err.message||err);els.meta.innerHTML=""}}
+  document.getElementById("save").onclick=()=>{const s={tag:els.tag.value.trim(),limit:clamp(+els.limit.value||100,1,500),interval:Math.max(2000,+els.interval.value||10000),theme:els.theme.value||"auto"};saveSettings(s);applyTheme(s.theme);setStatus("Saved")}
+  els.btnPrev.onclick=()=>{if(!items.length)return;idx=(idx-1+items.length)%items.length;render()}
+  els.btnNext.onclick=()=>{if(!items.length)return;idx=(idx+1)%items.length;render()}
+  els.btnShuffle.onclick=()=>{if(!items.length)return;items.sort(()=>Math.random()-0.5);idx=0;render()}
+  els.btnReload.onclick=loadAndRender
+  hydrate();loadAndRender()
+</script>
+</body>
+</html>
